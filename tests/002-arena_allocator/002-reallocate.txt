@@ -1,0 +1,2 @@
+arena: [ capacity = 8192, offset = 144 ]
+arena: [ capacity = 8192, offset = 352 ]

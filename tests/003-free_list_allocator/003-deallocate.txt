@@ -1,0 +1,6 @@
+free list: [ min = 16, max = 32, count = 0 ]
+    arena: [ capacity = 8192, offset = 600 ]
+free list: [ min = 16, max = 32, count = 16 ]
+    arena: [ capacity = 8192, offset = 600 ]
+free list: [ min = 16, max = 32, count = 6 ]
+    arena: [ capacity = 8192, offset = 600 ]
