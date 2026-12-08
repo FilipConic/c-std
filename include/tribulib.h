@@ -5,7 +5,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 
-#define TRIBULIB_IMPLEMENTATION
+// #define TRIBULIB_IMPLEMENTATION
 // #define TRIBULIB_DEBUG
 
 #define TODO() do { \
@@ -496,7 +496,7 @@ ArenaAllocator* arena_init(size_t base_capacity) {
 	return arena;
 }
 ArenaAllocator* _arena_init(size_t prev_capacity, size_t size) {
-	size_t cap = prev_capacity;
+	size_t cap = prev_capacity ? prev_capacity : ARENA_BASE_SIZE;
 	while ((cap <<= 1) < size);
 
 	ArenaAllocator* arena = mmap(NULL, cap, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);

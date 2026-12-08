@@ -3,14 +3,14 @@
 
 #include <assert.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <unistd.h>
 
 #include "./tribulib.h"
 
-#define CYLIBX_IMPLEMENTATION 
+// #define CYLIBX_IMPLEMENTATION 
 
 /*
- * string hashmap
  * path
  */
 
@@ -33,7 +33,8 @@ bool iter_next(IIter* iter, void* out);
  * helper macros and functions
  */
 
-#define _get_len(T, ptr) ((ptr) ? (int)((T*)(ptr) - 1)->length : 0)
+const void* _get_ptr(const void* ptr);
+#define _get_len(T, ptr) (_get_ptr(ptr) ? (int)((T*)_get_ptr(ptr) - 1)->length : 0)
 
 /*
  * array list
@@ -44,8 +45,8 @@ bool iter_next(IIter* iter, void* out);
 #endif // ARENA_BASE_SIZE
 
 struct _ArrayHeader {
-	uint32_t length;
-	uint32_t capacity;
+	int length;
+	int capacity;
 	IAllocator* allocator;
 };
 
@@ -54,7 +55,7 @@ struct _ArrayHeader {
 #define arr_set_allocator(arr_ptr, alloc_ptr) do { \
 	int _vs = sizeof(**(arr_ptr)); \
 	if (*(arr_ptr) == NULL) { \
-		_array_init_with_alloc(alloc_ptr, _vs, ARENA_BASE_SIZE); \
+		*(arr_ptr) = _array_init_with_alloc(alloc_ptr, _vs, ARENA_BASE_SIZE); \
 	} else { \
 		struct _ArrayHeader* _h = _array_header(*(arr_ptr)); \
 		FatPtr _b = a_allocate(alloc_ptr, sizeof(struct _ArrayHeader) + _h->capacity * _vs); \
@@ -65,14 +66,29 @@ struct _ArrayHeader {
 		*(arr_ptr) = (void*)(_hh + 1); \
 	} \
 } while(0)
+#define arr_reserve_a(arr_ptr, alloc_ptr, n) do { \
+	int _vs = sizeof(**(arr_ptr)); \
+	if (*(arr_ptr) == NULL) { \
+		*(arr_ptr) = _array_init_with_alloc(alloc_ptr, _vs, n); \
+	} else { \
+		struct _ArrayHeader* _h = _array_header(*(arr_ptr)); \
+		if (_h->capacity >= (n)) { break; } \
+		FatPtr block = { \
+			.ptr = _h, \
+			.size = sizeof(*_h) + _h->capacity * _vs, \
+		}; \
+		_h->allocator = alloc_ptr; \
+		a_reallocate(alloc_ptr, &block, (n) * _vs); \
+	} \
+} while(0)
 #define arr_reserve(arr_ptr, n) do { \
 	if (*(arr_ptr) == NULL) { break; } \
 	struct _ArrayHeader* _h = _array_header(*(arr_ptr)); \
 	if (_h->capacity >= (n)) { break; } \
-	int _vs = sizeof(**(arr_ptr); \
+	int _vs = sizeof(**(arr_ptr)); \
 	FatPtr block = { \
 		.ptr = _h, \
-		.size = sizeof(*_h) + _h->capacity * _vs), \
+		.size = sizeof(*_h) + _h->capacity * _vs, \
 	}; \
 	a_reallocate(_h->allocator, &block, (n) * _vs); \
 } while(0)
@@ -179,6 +195,7 @@ struct _ArrayHeader {
 #define arr_iterator(arr) _array_iterator(arr, sizeof(*(arr)))
 
 void* _array_init_with_alloc(IAllocator* alloc, size_t size, size_t base_size);
+IAllocator* arr_get_allocator(void* arr);
 void* _array_copy(void* arr, IAllocator* alloc, size_t size);
 IIter _array_iterator(void* arr, int size);
 
@@ -211,8 +228,9 @@ typedef struct _StringBuilder {
 
 void sb_set_allocator(StrBuilder* sb, IAllocator* allocator);
 int sb_append_n(StrBuilder* sb, char* cstr, size_t n);
-#define sb_append(sb, cstr) sb_append_cstr_n(sb, cstr, strlen(cstr))
-#define sb_append_str(sb, str) sb_append_cstr_n(sb, (str)->data, (str)->length)
+#define sb_append(sb, cstr) sb_append_n(sb, cstr, strlen(cstr))
+#define sb_append_str(sb, str) sb_append_n(sb, (str)->data, (str)->length)
+int sb_append_fmt(StrBuilder* sb, const char* fmt, ...);
 void sb_clear(StrBuilder* sb);
 ssize_t sb_append_file(StrBuilder* sb, int fd);
 ssize_t sb_to_file(StrBuilder* sb, int fd);
@@ -275,11 +293,6 @@ bool sv_contains(SView sv, SView to_contain);
  * and uses a bitmap to remember the free, the filled and dead slots
  */
 
-struct _HashmapChunk {
-	uint32_t pos : 30;
-	uint8_t taken : 1;
-	uint8_t dead : 1;
-};
 struct _HashmapHeader {
 	IAllocator* allocator;
 
@@ -287,72 +300,80 @@ struct _HashmapHeader {
 	uint32_t length;
 };
 
-#ifndef CYX_HM_BASE_SIZE
-#define CYX_HM_BASE_SIZE 64
-#endif // CYX_HM_BASE_SIZE
-
-void _hm_init(void** hm_ptr, IAllocator* allocator, size_t size, size_t capacity);
-void _hm_put(void** hm_ptr, void* key, void* value, size_t size, size_t key_size, size_t value_size, size_t offset);
-void* _hm_get_value(void* hm, void* key, size_t size, size_t key_size, size_t offset);
-void _hm_remove(void* hm, void* key, size_t size, size_t key_size);
-void* _hm_copy(void* hm, IAllocator* allocator, size_t size, size_t key_size, size_t value_size, size_t offset);
-IIter _hm_iterator(void* hm, int size);
-void _hm_deinit(void** hm_ptr, size_t size);
-
-#define hm_len(hm) _get_len(struct _HashmapHeader, hm)
-#define _hm_static_assert(hm_ptr) do { \
-	static_assert(sizeof((*(hm_ptr))->key) >= 1 && sizeof((*(hm_ptr))->value) >= 1, \
-			"hm must be a pointer to a struct of keys and values, struct { T1 key; T2 value; }* hm"); \
-} while (0)
-#define _hm_static_assert_k(hm_ptr, k) do { \
-	_hm_static_assert(hm_ptr); \
-	static_assert(sizeof((*(hm_ptr))->key) == sizeof(k), \
-			"key inside the struct and the one passed must be the same size"); \
-} while (0)
-#define _hm_static_assert_kv(hm_ptr, k, v) do { \
-	_hm_static_assert_k(hm_ptr, k); \
-	static_assert(sizeof((*(hm_ptr))->value) == sizeof(v), \
-			"value inside the struct and the one passed must be the same size"); \
-} while (0)
-
-#define hm_set_allocator(hm_ptr, allocator) do { \
-	_hm_static_assert(hm_ptr); \
-	_hm_init((void**)hm_ptr, (allocator), sizeof(**(hm_ptr)), 0); \
-} while (0)
-#define hm_put(hm_ptr, k, v) do { \
-	_hm_static_assert_kv(hm_ptr, k, v); \
-	_hm_put((void**)(hm_ptr), &(k), &(v), sizeof(**(hm_ptr)), sizeof((*(hm_ptr))->key), \
-			sizeof((*(hm_ptr))->value), offsetof(__typeof__(**(hm_ptr)), value)); \
-} while (0)
-#define hm_get(hm, k) \
-	(__typeof__((hm)->value)*)_hm_get_value(hm, &(k), sizeof(*(hm)), sizeof((hm)->key), offsetof(__typeof__(*(hm)), value))
-#define hm_remove(hm, k) do { \
-	_hm_static_assert_k(&(hm), k); \
-	_hm_remove(hm, &(k), sizeof(*(hm)), sizeof((hm)->key)); \
-} while (0)
-#define hm_copy(hm, allocator) \
-	(__typeof__(*(hm))*)_hm_copy(hm, allocator, sizeof(*(hm)), \
-			sizeof((hm)->key), sizeof((hm)->value), offsetof(__typeof__(*(hm)), value))
-#define hm_iterator(hm) _hm_iterator(hm, sizeof(*(hm)))
-#define hm_deinit(hm_ptr) do { \
-	_hm_static_assert(hm_ptr); \
-	_hm_deinit(hm_ptr, sizeof(**(hm_ptr))); \
-} while (0)
-
-/*
- * hashset,
- */
-
-struct _HashsetChunk {
+struct _HashmapChunk {
 	uint32_t pos : 30;
 	uint8_t taken : 1;
 	uint8_t dead : 1;
 };
+#ifndef CYX_HM_BASE_SIZE
+#define CYX_HM_BASE_SIZE 64
+#endif // CYX_HM_BASE_SIZE
+
+void _hashmap_init(void** hm_ptr, IAllocator* allocator, size_t size, size_t capacity);
+void _hashmap_put(void** hm_ptr, void* key, void* value, size_t size, size_t key_size, size_t value_size, size_t offset);
+void* _hashmap_get_value(void* hm, void* key, size_t size, size_t key_size, size_t offset);
+void _hashmap_remove(void* hm, void* key, size_t size, size_t key_size);
+void* _hashmap_copy(void* hm, IAllocator* allocator, size_t size, size_t key_size, size_t value_size, size_t offset);
+IIter _hashmap_iterator(void* hm, int size);
+void _hashmap_deinit(void** hm_ptr, size_t size);
+
+#define hm_len(hm) _get_len(struct _HashmapHeader, hm)
+#define _hashmap_static_assert(hm_ptr) do { \
+	static_assert(sizeof(__typeof__((*(hm_ptr))->key)) >= 1 && sizeof(__typeof__((*(hm_ptr))->value)) >= 1, \
+			"hm must be a pointer to a struct of keys and values, struct { T1 key; T2 value; }* hm"); \
+} while (0)
+#define _hashmap_static_assert_k(hm_ptr, k) do { \
+	_hashmap_static_assert(hm_ptr); \
+	static_assert(sizeof(__typeof__((*(hm_ptr))->key)) == sizeof(__typeof__(k)), \
+			"key inside the struct and the one passed must be the same size"); \
+} while (0)
+#define _hashmap_static_assert_kv(hm_ptr, k, v) do { \
+	_hashmap_static_assert_k(hm_ptr, k); \
+	static_assert(sizeof(__typeof__((*(hm_ptr))->value)) == sizeof(__typeof__(v)), \
+			"value inside the struct and the one passed must be the same size"); \
+} while (0)
+
+#define hm_set_allocator(hm_ptr, allocator) do { \
+	_hashmap_static_assert(hm_ptr); \
+	_hashmap_init((void**)hm_ptr, (allocator), sizeof(**(hm_ptr)), 0); \
+} while (0)
+#define hm_put(hm_ptr, k, v) do { \
+	_hashmap_static_assert_kv(hm_ptr, k, v); \
+	_hashmap_put((void**)(hm_ptr), &(k), &(v), sizeof(**(hm_ptr)), sizeof(__typeof__((*(hm_ptr))->key)), \
+			sizeof(__typeof__((*(hm_ptr))->value)), offsetof(__typeof__(**(hm_ptr)), value)); \
+} while (0)
+#define hm_get(hm, k) \
+	(__typeof__((hm)->value)*)_hashmap_get_value(hm, &(k), sizeof(*(hm)), sizeof(__typeof__((hm)->key)), offsetof(__typeof__(*(hm)), value))
+#define hm_remove(hm, k) do { \
+	_hashmap_static_assert_k(&(hm), k); \
+	_hashmap_remove(hm, &(k), sizeof(*(hm)), sizeof(__typeof__((hm)->key))); \
+} while (0)
+#define hm_copy(hm, allocator) \
+	(__typeof__(*(hm))*)_hashmap_copy(hm, allocator, sizeof(*(hm)), \
+			sizeof(__typeof__((hm)->key)), sizeof(__typeof__((hm)->value)), offsetof(__typeof__(*(hm)), value))
+#define hm_iterator(hm) _hashmap_iterator(hm, sizeof(*(hm)))
+#define hm_deinit(hm_ptr) do { \
+	_hashmap_static_assert(hm_ptr); \
+	_hashmap_deinit(hm_ptr, sizeof(**(hm_ptr))); \
+} while (0)
+
+/*
+ * hashset,
+ * uses an array that holds the data such that it can be easily iterated,
+ * and uses a bitmap to remember the free, the filled and dead slots
+ */
+
 struct _HashsetHeader {
 	IAllocator* allocator;
 
 	int capacity;
 	int length;
+};
+
+struct _HashsetChunk {
+	uint32_t pos : 30;
+	uint8_t taken : 1;
+	uint8_t dead : 1;
 };
 
 #ifndef CYX_HS_BASE_SIZE
@@ -385,8 +406,64 @@ void _hashset_deinit(void** hs_ptr, size_t size);
 #define hs_iterator(hs) _hashset_iterator(hs, sizeof(*(hs)))
 #define hs_deinit(hs_ptr) _hashset_deinit((void**)hs_ptr, sizeof(**(hs_ptr)))
 
+/*
+ * hashmap,
+ * uses an array that holds the data such that it can be easily iterated,
+ * and uses a bitmap to remember the free, the filled and dead slots
+ */
+
+IAllocator* shm_get_allocator(void* shm);
+void _string_hashmap_init(void** hm_ptr, IAllocator* allocator, size_t size, size_t capacity);
+void _string_hashmap_put(void** hm_ptr, SView key, void* value, size_t size, size_t value_size, size_t offset);
+void* _string_hashmap_get_value(void* hm, SView key, size_t size, size_t offset);
+void _string_hashmap_remove(void* hm, SView key, size_t size);
+void* _string_hashmap_copy(void* hm, IAllocator* allocator, size_t size, size_t value_size, size_t offset);
+IIter _string_hashmap_iterator(void* hm, size_t size);
+void _string_hashmap_deinit(void** hm_ptr, size_t size);
+
+#define shm_len(hm) _get_len(struct _HashmapHeader, hm)
+#define _string_hashmap_static_assert(shm_ptr) do { \
+	static_assert(sizeof((*(shm_ptr))->key) == sizeof(SView) && sizeof(__typeof__((*(shm_ptr))->value)) >= 1, \
+			"shm must be a pointer to a struct of keys and values, struct { SView key; T value; }* shm"); \
+} while (0)
+#define _string_hashmap_static_assert_k(shm_ptr, k) do { \
+	_string_hashmap_static_assert(shm_ptr); \
+	static_assert(sizeof((*(shm_ptr))->key) == sizeof(__typeof__(k)), \
+			"key inside the struct and the one passed must be the same size"); \
+} while (0)
+#define _string_hashmap_static_assert_kv(shm_ptr, k, v) do { \
+	_string_hashmap_static_assert_k(shm_ptr, k); \
+	static_assert(sizeof(__typeof__((*(shm_ptr))->value)) == sizeof(__typeof__(v)), \
+			"value inside the struct and the one passed must be the same size"); \
+} while (0)
+
+#define shm_set_allocator(shm_ptr, allocator) do { \
+	_string_hashmap_static_assert(shm_ptr); \
+	_string_hashmap_init((void**)(shm_ptr), (allocator), sizeof(**(shm_ptr)), 0); \
+} while (0)
+#define shm_put(shm_ptr, k, v) do { \
+	_string_hashmap_static_assert_kv(shm_ptr, k, v); \
+	_string_hashmap_put((void**)(shm_ptr), k, &(v), sizeof(**(shm_ptr)), \
+			sizeof(__typeof__((*(shm_ptr))->value)), offsetof(__typeof__(**(shm_ptr)), value)); \
+} while (0)
+#define shm_get(shm, k) \
+	(__typeof__((shm)->value)*)_string_hashmap_get_value(shm, k, sizeof(*(shm)), offsetof(__typeof__(*(shm)), value))
+#define shm_remove(shm, k) do { \
+	_string_hashmap_static_assert_k(&(shm), k); \
+	_string_hashmap_remove(shm, k, sizeof(*(shm))); \
+} while (0)
+#define shm_copy(shm, allocator) \
+	(__typeof__(*(shm))*)_string_hashmap_copy(shm, allocator, sizeof(*(shm)), \
+			sizeof((shm)->value), offsetof(__typeof__(*(shm)), value))
+#define shm_iterator(shm) _string_hashmap_iterator(shm, sizeof(*(shm)))
+#define shm_deinit(shm_ptr) do { \
+	_string_hashmap_static_assert(shm_ptr); \
+	_string_hashmap_deinit((void**)shm_ptr, sizeof(**(shm_ptr))); \
+} while (0)
+
 #ifdef CYLIBX_IMPLEMENTATION
 
+#include <stdarg.h>
 #include <ctype.h>
 #include <fcntl.h>
 
@@ -402,6 +479,10 @@ bool iter_next(IIter* iter, void* out) {
 	return false;
 }
 
+const void* _get_ptr(const void* ptr) {
+	return ptr;
+}
+
 void* _array_init_with_alloc(IAllocator* alloc, size_t size, size_t base_size) {
 	FatPtr b = a_allocate(alloc, sizeof(struct _ArrayHeader) + base_size * size);
 	if (block_is_null(b)) { return NULL; }
@@ -412,6 +493,11 @@ void* _array_init_with_alloc(IAllocator* alloc, size_t size, size_t base_size) {
 	h->allocator = alloc;
 
 	return h + 1;
+}
+IAllocator* arr_get_allocator(void* arr) {
+	if (!arr) { return NULL; }
+	struct _ArrayHeader* header = _array_header(arr);
+	return header->allocator;
 }
 void* _array_copy(void* arr, IAllocator* alloc, size_t size) {
 	struct _ArrayHeader* h = _array_header(arr);
@@ -490,6 +576,24 @@ int sb_append_n(StrBuilder* sb, char* cstr, size_t n) {
 	memcpy(chunk->data + chunk->length, cstr + first_n, second_n);
 	sb->length += n;
 	chunk->length += n;
+	return n;
+}
+int sb_append_fmt(StrBuilder* sb, const char* fmt, ...) {
+	ArenaAllocator arena = { 0 };
+
+	va_list va;
+	va_start(va, fmt); 
+	int n = vsnprintf(NULL, 0, fmt, va);
+	FatPtr buf = arena_allocate(&arena, n + 1);
+	assert(!block_is_null(buf));
+	va_end(va);
+
+	va_start(va, fmt);
+	vsnprintf(buf.ptr, n + 1, fmt, va);
+	sb_append_n(sb, buf.ptr, n);
+	va_end(va);
+
+	arena_deinit(&arena);
 	return n;
 }
 void sb_clear(StrBuilder* sb) {
@@ -606,6 +710,7 @@ bool _sview_next_split_iter(void* ptr, int32_t* counter, uint32_t size, void* ou
 			return true;
 		}
 	}
+	sv_out->length = (*counter) - start;
 	return start != *counter;
 }
 IIter sv_iterator(SView* sv, char split_val) {
@@ -626,8 +731,10 @@ int64_t sv_to_ll(SView sv) {
 }
 double sv_to_lf(SView sv) {
 	char* endptr = NULL;
-	double ret = strtold(sv.data, &endptr);
-	assert((uintptr_t)sv.data + sv.length == (uintptr_t)endptr);
+	char buf[512] = { 0 };
+	memcpy(buf, sv.data, sv.length);
+	double ret = strtold(buf, &endptr);
+	assert((uintptr_t)buf + sv.length == (uintptr_t)endptr);
 	return ret;
 }
 SView sv_empty(void) {
@@ -657,13 +764,13 @@ SView sv_tail(SView sv, int n) {
 }
 SView sv_trim_l(SView sv) {
 	int i = 0;
-	for (; i < sv.length && !isblank(sv.data[i]); ++i);
+	for (; i < sv.length && isspace(sv.data[i]); ++i);
 	return sv_tail(sv, i);
 }
 SView sv_trim_r(SView sv) {
 	int i = sv.length - 1;
-	for (; i >= 0 && !isblank(sv.data[i]); --i);
-	return sv_head(sv, i);
+	for (; i >= 0 && isspace(sv.data[i]); --i);
+	return sv_head(sv, i + 1);
 }
 SView sv_trim(SView sv) {
 	return sv_trim_r(sv_trim_l(sv));
@@ -755,7 +862,7 @@ static uint64_t _hash_bytes(void* bytes, uint64_t size) {
 
 	return v1^v2^v3;
 }
-/*static*/ uint64_t _hash_str(char* str, int64_t size) {
+static uint64_t _hash_str(char* str, int64_t size) {
 	size_t hash = __HASH_SEED;
 	for (int i = 0; i < size; ++i) {
 		hash = STBDS_ROTATE_LEFT(hash, 9) + str[i];
@@ -768,7 +875,7 @@ static uint64_t _hash_bytes(void* bytes, uint64_t size) {
 	hash ^= hash ^ STBDS_ROTATE_RIGHT(hash,11);
 	hash += (hash << 6);
 	hash ^= STBDS_ROTATE_RIGHT(hash,22);
-	return hash+__HASH_SEED;
+	return hash + __HASH_SEED;
 }
 #undef STBDS_SIPHASH_C_ROUNDS
 #undef STBDS_SIPHASH_D_ROUNDS
@@ -777,7 +884,7 @@ static uint64_t _hash_bytes(void* bytes, uint64_t size) {
 #undef STBDS_ROTATE_RIGHT
 #endif // 1
 
-struct _HashmapChunk* _hm_get_slot(void* hm, void* key, size_t size, size_t key_size) {
+struct _HashmapChunk* _hashmap_get_slot(void* hm, void* key, size_t size, size_t key_size) {
 	assert(hm != NULL);
 
 	struct _HashmapHeader* header = (struct _HashmapHeader*)hm - 1;
@@ -800,7 +907,7 @@ struct _HashmapChunk* _hm_get_slot(void* hm, void* key, size_t size, size_t key_
 	}
 	return first_free;
 }
-void _hm_init(void** hm_ptr, IAllocator* allocator, size_t size, size_t capacity) {
+void _hashmap_init(void** hm_ptr, IAllocator* allocator, size_t size, size_t capacity) {
 	if (!capacity) { capacity = CYX_HM_BASE_SIZE; }
 
 	size_t to_allocate = sizeof(struct _HashmapHeader) + capacity * size + capacity * sizeof(struct _HashmapChunk);
@@ -813,19 +920,19 @@ void _hm_init(void** hm_ptr, IAllocator* allocator, size_t size, size_t capacity
 	header->length = 0;
 	*hm_ptr = (void*)(header + 1);
 }
-void _hm_expand(void** hm_ptr, size_t size, size_t key_size, size_t value_size, size_t offset) {
+void _hashmap_expand(void** hm_ptr, size_t size, size_t key_size, size_t value_size, size_t offset) {
 	assert(*hm_ptr && "should never happen");
 
 	struct _HashmapHeader* old_header = (struct _HashmapHeader*)*(hm_ptr) - 1;
 	if (old_header->length * 1000 < old_header->capacity * 667) { return; }
 	void* old_hm = *hm_ptr;
 
-	_hm_init(hm_ptr, old_header->allocator, size, old_header->capacity << 1);
+	_hashmap_init(hm_ptr, old_header->allocator, size, old_header->capacity << 1);
 	struct _HashmapHeader* header = (struct _HashmapHeader*)*(hm_ptr) - 1;
 	for (int i = 0; i < hm_len(old_hm); ++i) {
 		void* key = (void*)((uint8_t*)old_hm + i * size);
 
-		struct _HashmapChunk* chunk = _hm_get_slot(*hm_ptr, key, size, key_size);
+		struct _HashmapChunk* chunk = _hashmap_get_slot(*hm_ptr, key, size, key_size);
 		if (chunk->dead || !(chunk->taken || chunk->dead)) {
 			chunk->pos = header->length++;
 			chunk->taken = 1;
@@ -843,14 +950,14 @@ void _hm_expand(void** hm_ptr, size_t size, size_t key_size, size_t value_size, 
 			.size = sizeof(struct _HashmapHeader) + (size + sizeof(struct _HashmapChunk)) * old_header->capacity
 	});
 }
-void _hm_put(void** hm_ptr, void* key, void* value, size_t size, size_t key_size, size_t value_size, size_t offset) {
+void _hashmap_put(void** hm_ptr, void* key, void* value, size_t size, size_t key_size, size_t value_size, size_t offset) {
 	if (!*hm_ptr) {
-		_hm_init(hm_ptr, NULL, size, 0);
+		_hashmap_init(hm_ptr, NULL, size, 0);
 	}
 
-	_hm_expand(hm_ptr, size, key_size, value_size, offset);
+	_hashmap_expand(hm_ptr, size, key_size, value_size, offset);
 	struct _HashmapHeader* header = (struct _HashmapHeader*)*hm_ptr - 1;
-	struct _HashmapChunk* chunk = _hm_get_slot(*hm_ptr, key, size, key_size);
+	struct _HashmapChunk* chunk = _hashmap_get_slot(*hm_ptr, key, size, key_size);
 	assert(chunk && "unable to find slot for value");
 	if (chunk->dead || !(chunk->taken || chunk->dead)) {
 		chunk->pos = header->length++;
@@ -863,24 +970,24 @@ void _hm_put(void** hm_ptr, void* key, void* value, size_t size, size_t key_size
 		memcpy((uint8_t*)*hm_ptr + size * chunk->pos + offset, value, value_size);
 	}
 }
-void* _hm_get_value(void* hm, void* key, size_t size, size_t key_size, size_t offset) {
+void* _hashmap_get_value(void* hm, void* key, size_t size, size_t key_size, size_t offset) {
 	if (!hm) { return NULL; }
-	struct _HashmapChunk* chunk = _hm_get_slot(hm, key, size, key_size);
+	struct _HashmapChunk* chunk = _hashmap_get_slot(hm, key, size, key_size);
 	if (!chunk || !chunk->taken || chunk->dead) { return NULL; }
 	return (uint8_t*)hm + chunk->pos * size + offset;
 }
-void _hm_remove(void* hm, void* key, size_t size, size_t key_size) {
+void _hashmap_remove(void* hm, void* key, size_t size, size_t key_size) {
 	if (!hm) { return; }
 
 	struct _HashmapHeader* header = (struct _HashmapHeader*)hm - 1;
 	if (header->length <= 0) { return; } 
-	struct _HashmapChunk* chunk = _hm_get_slot(hm, key, size, key_size);
+	struct _HashmapChunk* chunk = _hashmap_get_slot(hm, key, size, key_size);
 	if (!chunk || chunk->dead || !chunk->taken) { return; }
 
 	if (chunk->pos != header->length - 1) {
 		void* other_key = (uint8_t*)hm + size * (header->length - 1);
 
-		struct _HashmapChunk* other_chunk = _hm_get_slot(hm, other_key, size, key_size);
+		struct _HashmapChunk* other_chunk = _hashmap_get_slot(hm, other_key, size, key_size);
 		other_chunk->pos = chunk->pos;
 
 		memcpy((uint8_t*)hm + size * chunk->pos, other_key, size);
@@ -891,15 +998,15 @@ void _hm_remove(void* hm, void* key, size_t size, size_t key_size) {
 	chunk->dead = 1;
 	--header->length;
 }
-void* _hm_copy(void* hm, IAllocator* allocator, size_t size, size_t key_size, size_t value_size, size_t offset) {
+void* _hashmap_copy(void* hm, IAllocator* allocator, size_t size, size_t key_size, size_t value_size, size_t offset) {
 	struct _HashmapHeader* header = (struct _HashmapHeader*)hm - 1;
 	void* ret = NULL;
-	_hm_init(&ret, allocator, size, header->capacity);
+	_hashmap_init(&ret, allocator, size, header->capacity);
 	header = (struct _HashmapHeader*)ret - 1;
 	for (int i = 0; i < hm_len(hm); ++i) {
 		void* key = (void*)((uint8_t*)hm + i * size);
 
-		struct _HashmapChunk* chunk = _hm_get_slot(ret, key, size, key_size);
+		struct _HashmapChunk* chunk = _hashmap_get_slot(ret, key, size, key_size);
 		chunk->dead = 0;
 		chunk->taken = 1;
 		chunk->pos = header->length++;
@@ -909,7 +1016,7 @@ void* _hm_copy(void* hm, IAllocator* allocator, size_t size, size_t key_size, si
 	}
 	return ret;
 }
-bool _hm_iter_next(void* hm, int32_t* counter, uint32_t size, void* out) {
+bool _hashmap_iter_next(void* hm, int32_t* counter, uint32_t size, void* out) {
 	if (*counter / size >= (uint32_t)hm_len(hm)) {
 		return false;
 	}
@@ -917,17 +1024,17 @@ bool _hm_iter_next(void* hm, int32_t* counter, uint32_t size, void* out) {
 	*counter += size;
 	return true;
 }
-IIter _hm_iterator(void* hm, int size) {
+IIter _hashmap_iterator(void* hm, int size) {
 	return (IIter) {
 		.ptr = hm,
 		.counter = 0,
 		.size = size,
 		.vtab = {
-			.next = _hm_iter_next,
+			.next = _hashmap_iter_next,
 		},
 	};
 }
-void _hm_deinit(void** hm_ptr, size_t size) {
+void _hashmap_deinit(void** hm_ptr, size_t size) {
 	if (*(hm_ptr) == NULL) { return; }
 	struct _HashmapHeader* header = (struct _HashmapHeader*)*(hm_ptr) - 1;
 	FatPtr block = {
@@ -1073,6 +1180,174 @@ void _hashset_deinit(void** hs_ptr, size_t size) {
 		.ptr = header,
 		.size = sizeof(struct _HashsetHeader) + size * header->capacity,
 	});
+}
+
+struct _HashmapChunk* _string_hashmap_get_slot(void* shm, SView key, size_t size) {
+	assert(shm != NULL);
+
+	struct _HashmapHeader* header = (struct _HashmapHeader*)shm - 1;
+	struct _HashmapChunk* chunks = (void*)((uint8_t*)shm + size * header->capacity);
+
+	uint64_t hash = _hash_str(key.data, key.length);
+	struct _HashmapChunk* first_free = NULL;
+	for (int i = 0; i < _CYX_HASH_TRY_ATTEMPTS; ++i) {
+		uint64_t probe = (hash + (i * (i + 1)) / 2) % header->capacity;
+		struct _HashmapChunk* chunk = &chunks[probe];
+		if (chunk->taken && !chunk->dead) {
+			SView* k = (void*)((uint8_t*)shm + chunk->pos * size);
+			if (sv_eq(key, *k)) {
+				return chunk;
+			}
+		} else {
+			if (!first_free) { first_free = chunk; }
+			if (!chunk->dead) { break; }
+		}
+	}
+	return first_free;
+}
+IAllocator* shm_get_allocator(void* shm) {
+	struct _HashmapHeader* header = (struct _HashmapHeader*)shm - 1;
+	return header->allocator;
+}
+void _string_hashmap_init(void** shm_ptr, IAllocator* allocator, size_t size, size_t capacity) {
+	if (!capacity) { capacity = CYX_HM_BASE_SIZE; }
+
+	size_t to_allocate = sizeof(struct _HashmapHeader) + capacity * size + capacity * sizeof(struct _HashmapChunk);
+	FatPtr block = a_allocate(allocator, to_allocate);
+	assert(!block_is_null(block));
+	struct _HashmapHeader* header = block.ptr;
+	memset(header, 0, to_allocate);
+	header->allocator = allocator;
+	header->capacity = capacity;
+	header->length = 0;
+	*shm_ptr = (void*)(header + 1);
+}
+void _string_hashmap_expand(void** shm_ptr, size_t size, size_t value_size, size_t offset) {
+	assert(*shm_ptr && "should never happen");
+
+	struct _HashmapHeader* old_header = (struct _HashmapHeader*)*shm_ptr - 1;
+	if (old_header->length * 1000 < old_header->capacity * 667) { return; }
+	void* old_hm = *shm_ptr;
+
+	_string_hashmap_init(shm_ptr, old_header->allocator, size, old_header->capacity << 1);
+	struct _HashmapHeader* header = (struct _HashmapHeader*)*shm_ptr - 1;
+	for (int i = 0; i < hm_len(old_hm); ++i) {
+		SView* key = (void*)((uint8_t*)old_hm + i * size);
+
+		struct _HashmapChunk* chunk = _string_hashmap_get_slot(*shm_ptr, *key, size);
+		if (chunk->dead || !(chunk->taken || chunk->dead)) {
+			chunk->pos = header->length++;
+			chunk->taken = 1;
+			chunk->dead = 0;
+			uint8_t* k = (uint8_t*)*shm_ptr + size * chunk->pos;
+			memcpy(k, key, sizeof(SView));
+			memcpy(k + offset, (uint8_t*)key + offset, value_size);
+		} else if (chunk->taken && !chunk->dead) {
+			memcpy((uint8_t*)*shm_ptr + size * chunk->pos + offset, (uint8_t*)key + offset, value_size);
+		}
+	}
+
+	a_deallocate(old_header->allocator, (FatPtr) {
+			.ptr = old_header,
+			.size = sizeof(struct _HashmapHeader) + (size + sizeof(struct _HashmapChunk)) * old_header->capacity
+	});
+}
+void _string_hashmap_put(void** shm_ptr, SView key, void* value, size_t size, size_t value_size, size_t offset) {
+	if (!*shm_ptr) {
+		_string_hashmap_init(shm_ptr, NULL, size, 0);
+	}
+
+	_string_hashmap_expand(shm_ptr, size, value_size, offset);
+	struct _HashmapChunk* chunk = _string_hashmap_get_slot(*shm_ptr, key, size);
+	assert(chunk && "unable to find slot for value");
+	if (chunk->dead || !(chunk->taken || chunk->dead)) {
+		struct _HashmapHeader* header = (struct _HashmapHeader*)*shm_ptr - 1;
+
+		chunk->pos = header->length++;
+		chunk->taken = 1;
+		chunk->dead = 0;
+
+		uint8_t* k = (uint8_t*)*shm_ptr + size * chunk->pos;
+		memcpy(k, &key, sizeof(SView));
+		memcpy(k + offset, value, value_size);
+	} else if (chunk->taken && !chunk->dead) {
+		memcpy((uint8_t*)*shm_ptr + size * chunk->pos + offset, value, value_size);
+	}
+}
+void* _string_hashmap_get_value(void* shm, SView key, size_t size, size_t offset) {
+	if (!shm) { return NULL; }
+	struct _HashmapChunk* chunk = _string_hashmap_get_slot(shm, key, size);
+	if (!chunk || !chunk->taken || chunk->dead) { return NULL; }
+	return (uint8_t*)shm + chunk->pos * size + offset;
+}
+void _string_hashmap_remove(void* shm, SView key, size_t size) {
+	if (!shm) { return; }
+
+	struct _HashmapHeader* header = (struct _HashmapHeader*)shm - 1;
+	if (header->length <= 0) { return; } 
+	struct _HashmapChunk* chunk = _string_hashmap_get_slot(shm, key, size);
+	if (!chunk || chunk->dead || !chunk->taken) { return; }
+
+	if (chunk->pos != header->length - 1) {
+		SView* other_key = (void*)((uint8_t*)shm + size * (header->length - 1));
+
+		struct _HashmapChunk* other_chunk = _string_hashmap_get_slot(shm, *other_key, size);
+		other_chunk->pos = chunk->pos;
+
+		memcpy((uint8_t*)shm + size * chunk->pos, other_key, size);
+		memset(other_key, 0, size);
+	}
+
+	chunk->taken = 0;
+	chunk->dead = 1;
+	--header->length;
+}
+void* _string_hashmap_copy(void* shm, IAllocator* allocator, size_t size, size_t value_size, size_t offset) {
+	struct _HashmapHeader* header = (struct _HashmapHeader*)shm - 1;
+	void* ret = NULL;
+	_hashmap_init(&ret, allocator, size, header->capacity);
+	header = (struct _HashmapHeader*)ret - 1;
+	for (int i = 0; i < shm_len(shm); ++i) {
+		SView* key = (void*)((uint8_t*)shm + i * size);
+
+		struct _HashmapChunk* chunk = _string_hashmap_get_slot(ret, *key, size);
+		chunk->dead = 0;
+		chunk->taken = 1;
+		chunk->pos = header->length++;
+
+		uint8_t* k = (uint8_t*)ret + chunk->pos * size;
+		memcpy(k, key, sizeof(SView));
+		memcpy(k + offset, (uint8_t*)key + offset, value_size);
+	}
+	return ret;
+}
+bool _string_hashmap_iter_next(void* shm, int32_t* counter, uint32_t size, void* out) {
+	if (*counter / size >= (uint32_t)shm_len(shm)) {
+		return false;
+	}
+	memcpy(out, (uint8_t*)shm + *counter, size);
+	*counter += size;
+	return true;
+}
+IIter _string_hashmap_iterator(void* shm, size_t size) {
+	return (IIter) {
+		.ptr = shm,
+		.counter = 0,
+		.size = size,
+		.vtab = {
+			.next = _hashmap_iter_next,
+		},
+	};
+}
+void _string_hashmap_deinit(void** shm_ptr, size_t size) {
+	if (*(shm_ptr) == NULL) { return; }
+	struct _HashmapHeader* header = (struct _HashmapHeader*)*shm_ptr - 1;
+	FatPtr block = {
+		.ptr = header,
+		.size = sizeof(struct _HashmapHeader) + header->capacity * (size + sizeof(struct _HashmapChunk)),
+	};
+	a_deallocate(header->allocator, block);
+	*shm_ptr = NULL;
 }
 
 #endif // CYLIBX_IMPLEMENTATION

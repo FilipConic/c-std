@@ -1,5 +1,5 @@
 CC = gcc
-FLAGS = -Wall -Wextra -pedantic -ggdb
+FLAGS = -Wall -Wextra -pedantic -ggdb -I./include/ -std=c11
 TARGET = main
 BUILD_DIR = build
 
