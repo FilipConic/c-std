@@ -1,7 +1,7 @@
-#ifndef _OBIECTLIB_H_
-#define _OBIECTLIB_H_
+#ifndef _OBIECTO_H_
+#define _OBIECTO_H_
 
-// #define OBIECTLIB_IMPLEMENTATION
+// #define OBIECTO_IMPLEMENTATION
 #include "./cylibx.h"
 
 typedef enum _JSON_Type {
@@ -42,7 +42,7 @@ void sb_append_json(StrBuilder* sb, JSON* json);
 String json_to_str(JSON* json, IAllocator* allocator);
 void json_deinit(JSON* json, IAllocator* allocator);
 
-#ifdef OBIECTLIB_IMPLEMENTATION
+#ifdef OBIECTO_IMPLEMENTATION
 
 struct _JSON_Context {
 	int x, y;
@@ -672,6 +672,6 @@ String json_to_str(JSON* json, IAllocator* allocator) {
 	return ret;
 }
 
-#endif // OBIECTLIB_IMPLEMENTATION
+#endif // OBIECTO_IMPLEMENTATION
 
-#endif // _OBIECTLIB_H_
+#endif // _OBIECTO_H_

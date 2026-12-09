@@ -3,6 +3,8 @@
 
 #include <assert.h>
 #include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
 #include <stdio.h>
 #include <unistd.h>
 
@@ -63,6 +65,7 @@ struct _ArrayHeader {
 		struct _ArrayHeader* _hh = _b.ptr; \
 		memcpy(_hh, _h, sizeof(struct _ArrayHeader) + _h->capacity * _vs); \
 		arr_deinit(arr_ptr); \
+		_hh->allocator = (alloc_ptr); \
 		*(arr_ptr) = (void*)(_hh + 1); \
 	} \
 } while(0)
@@ -160,8 +163,23 @@ struct _ArrayHeader {
 	int _vs = sizeof(*(arr)); \
 	if ((arr) == NULL) { break; } \
 	struct _ArrayHeader* _h = _array_header(arr); \
+	assert(0 <= (idx) && (idx) <= _h->length - 1 && "arr_remove index out of range"); \
 	--_h->length; \
-	memmove((arr) + (idx), (arr) + (idx) + 1, _vs * (_h->length - (idx))); \
+	if ((idx) != _h->length - 1) { \
+		memmove((arr) + (idx), (arr) + (idx) + 1, _vs * (_h->length - (idx))); \
+	} \
+} while(0)
+#define arr_remove_range(arr, start, end) do { \
+	int _vs = sizeof(*(arr)); \
+	(void)_vs; \
+	if ((arr) == NULL) { break; } \
+	struct _ArrayHeader* _h = _array_header(arr); \
+	assert((start) < (end) && 0 <= (start) && (end) <= _h->length && "arr_remove_range start or end out of range"); \
+	if ((end) == _h->length) { \
+		_h->length -= (end) - (start); \
+	} else { \
+		TODO_MSG("array range remove only made for poping multiple elements off the end"); \
+	} \
 } while(0)
 #define arr_pop(arr) do { \
 	if ((arr) == NULL) { break; } \

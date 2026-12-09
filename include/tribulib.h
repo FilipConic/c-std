@@ -5,7 +5,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 
-// #define TRIBULIB_IMPLEMENTATION
+#define TRIBULIB_IMPLEMENTATION
 // #define TRIBULIB_DEBUG
 
 #define TODO() do { \
@@ -487,7 +487,7 @@ ILinearAllocator stack_linear_allocator(StackAllocator* stack) {
  */
 
 ArenaAllocator* arena_init(size_t base_capacity) {
-	ArenaAllocator* arena = mmap(NULL, base_capacity, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+	ArenaAllocator* arena = mmap(NULL, base_capacity ? base_capacity : ARENA_BASE_SIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
 
 	arena->offset = sizeof(ArenaAllocator);
 	arena->capacity = ARENA_BASE_SIZE;
@@ -502,7 +502,7 @@ ArenaAllocator* _arena_init(size_t prev_capacity, size_t size) {
 	ArenaAllocator* arena = mmap(NULL, cap, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
 	
 	arena->offset = sizeof(ArenaAllocator);
-	arena->capacity = ARENA_BASE_SIZE;
+	arena->capacity = cap;
 	arena->next = NULL;
 
 	return arena;
@@ -584,8 +584,15 @@ void _arena_dump(void* arena, int indent) {
 }
 #endif // TRIBULIB_DEBUG
 IAllocator arena_allocator(ArenaAllocator* arena) {
+	ArenaAllocator* a = arena;
+	if (arena == NULL) {
+		a = arena_init(ARENA_BASE_SIZE);
+	} else if (!arena->capacity) {
+		a = arena_init(ARENA_BASE_SIZE);
+		memcpy(arena, a, sizeof(ArenaAllocator));
+	}
 	return (IAllocator) {
-		.ptr = (arena != NULL ? arena : arena_init(ARENA_BASE_SIZE)),
+		.ptr = a,
 		.vtab = {
 			.allocate = arena_allocate,
 			.reallocate = arena_reallocate,
