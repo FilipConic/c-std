@@ -1,9 +1,24 @@
 #ifndef _VOCAR_H_
 #define _VOCAR_H_
 
-#include "cylibx.h"
-
 // #define VOCAR_IMPLEMENTATION
+
+#ifdef VOCAR_IMPLEMENTATION
+#ifndef TRIBULIB_IMPLEMENTATION
+#define TRIBULIB_IMPLEMENTATION
+#endif // TRIBULIB_IMPLEMENTATION
+
+#ifndef CYLIBX_IMPLEMENTATION
+#define CYLIBX_IMPLEMENTATION
+#endif // CYLIBX_IMPLEMENTATION
+
+#ifndef NUNTI_IMPLEMENTATION
+#define NUNTI_IMPLEMENTATION
+#endif // NUNTI_IMPLEMENTATION
+#endif // VOCAR_IMPLEMENTATION
+
+#include "cylibx.h"
+#include "tribulib.h"
 
 typedef struct _Path {
 	String path;	
@@ -19,13 +34,18 @@ typedef struct _Path {
 Path path_from_n(IAllocator* allocator, const char* cstr, int len);
 #define path_from(allocator, cstr) path_from_n(allocator, cstr, strlen(cstr))
 #define path_from_str(allocator, str) path_from_n(allocator, (str)->data, (str)->length)
-bool path_append_n(Path* path, const char* cstr, int len);
-#define path_append(path, cstr) path_append_n(path, cstr, strlen(cstr))
-#define path_append_str(path, str) path_append_n(path, (str)->data, (str)->length)
+bool path_mv_n(Path* path, const char* cstr, int len);
+#define path_mv(path, cstr) path_mv_n(path, cstr, strlen(cstr))
+#define path_mv_str(path, str) path_mv_n(path, (str)->data, (str)->length)
 Path env_path_from_n(IAllocator* allocator, const char* cstr, int len);
 #define env_path_from(allocator, cstr) env_path_from_n(allocator, cstr, strlen(cstr))
 #define env_path_from_str(allocator, str) env_path_from_n(allocator, (str)->data, (str)->length)
+bool _path_mkdir(const char* file, int line, Path* path, const char* dir_name);
+#define path_mkdir(path, dir_name) _path_mkdir(__FILE__, __LINE__, path, dir_name)
+bool _path_mkdir_p(const char* file, int line, Path* path, const char* dir_name);
+#define path_mkdir_p(path, dir_name) _path_mkdir_p(__FILE__, __LINE__, path, dir_name)
 void path_deinit(Path* path);
+void path_debug(Path* path);
 
 typedef struct _CMD {
 	Path command;
@@ -33,16 +53,26 @@ typedef struct _CMD {
 	bool valid;
 } CMD;
 
-CMD _cmd_from(IAllocator* allocator, ...);
+CMD _cmd_from(IAllocator* allocator, const char* command, ...);
 #define cmd_from(allocator, ...) _cmd_from(allocator, __VA_ARGS__, NULL)
-int cmd_execute(CMD* cmd);
+CMD cmd_from_l(IAllocator* allocator, const char* command, const char* arguments[]);
+int _cmd_execute(CMD* cmd, const char* file, int line);
+#define cmd_execute(cmd) _cmd_execute(cmd, __FILE__, __LINE__)
 void cmd_deinit(CMD* cmd);
+void _cmd_rebuild_self(const char* file, int line, int argc, char** argv, const char* out_path, ...);
+#define cmd_rebuild_self(argc, argv, ...) _cmd_rebuild_self(__FILE__, __LINE__, argc, argv, __VA_ARGS__, NULL)
 
 #ifdef VOCAR_IMPLEMENTATION
 
+#include <errno.h>
 #include <stdarg.h>
 #include <sys/wait.h>
 #include <sys/stat.h>
+#include <string.h>
+
+#include "nunti.h"
+
+static ArenaAllocator _vocar_temp_arena = { 0 };
 
 int _path_parse_next_dir(SView view) {
 	if (view.length > 0 && view.data[0] == '/') {
@@ -105,8 +135,7 @@ Path path_from_n(IAllocator* allocator, const char* cstr, int len) {
 		.length = len
 	};
 
-	ArenaAllocator arena = { 0 };
-	IAllocator temp = arena_allocator(&arena);
+	IAllocator temp = arena_allocator(&_vocar_temp_arena);
 
 	struct stat st = { 0 };
 
@@ -182,17 +211,18 @@ Path path_from_n(IAllocator* allocator, const char* cstr, int len) {
 	
 	path.path = str_from_n(allocator, temp_path, arr_len(temp_path));
 	path.exists = true;
-	a_deinit(&temp);
+
+	arena_clear(&_vocar_temp_arena);
 	return path;
 
 fail:
-	a_deinit(&temp);
+	arena_clear(&_vocar_temp_arena);
 	return (Path) { 0 };
 }
-bool path_append_n(Path* path, const char* cstr, int len) {
+bool path_mv_n(Path* path, const char* cstr, int len) {
 	if (!path->exists) { return false; }
-	ArenaAllocator arena = { 0 };
-	IAllocator temp = arena_allocator(&arena);
+
+	IAllocator temp = arena_allocator(&_vocar_temp_arena);
 
 	char* temp_path = NULL;
 	arr_reserve_a(&temp_path, &temp, path->path.length + len);
@@ -243,11 +273,11 @@ end:
 		arr_append(&temp_path, (char){ '\0' });
 		path->path = str_from_n(allocator, temp_path, strlen(temp_path));
 	}
-	a_deinit(&temp);
+	arena_clear(&_vocar_temp_arena);
 	return true;
 
 fail:
-	a_deinit(&temp);
+	arena_clear(&_vocar_temp_arena);
 	return false;
 }
 Path env_path_from_n(IAllocator* allocator, const char* cstr, int len) {
@@ -264,8 +294,7 @@ Path env_path_from_n(IAllocator* allocator, const char* cstr, int len) {
 		.length = strlen(path_env),
 	};
 
-	ArenaAllocator arena = { 0 };
-	IAllocator temp = arena_allocator(&arena);
+	IAllocator temp = arena_allocator(&_vocar_temp_arena);
 
 	char* temp_path = NULL;
 	arr_set_allocator(&temp_path, &temp);
@@ -294,7 +323,7 @@ Path env_path_from_n(IAllocator* allocator, const char* cstr, int len) {
 		}
 	}
 
-	a_deinit(&temp);
+	arena_clear(&_vocar_temp_arena);
 	return (Path) { 0 };
 success: {
 		Path path = {
@@ -303,9 +332,63 @@ success: {
 			.type = PATH_TO_FILE,
 			.path = str_from_n(allocator, temp_path, arr_len(temp_path)),
 		};
-		a_deinit(&temp);
+		arena_clear(&_vocar_temp_arena);
 		return path;
 	}
+}
+bool _path_mkdir(const char* file, int line, Path* path, const char* dir_name) {
+	SView view = {
+		.data = (void*)dir_name,
+		.length = strlen(dir_name),
+	};
+	for (int i = 0; i < view.length; ++i) {
+		if (view.data[i] == '/') { return false; }
+	}
+
+	IAllocator allocator = arena_allocator(&_vocar_temp_arena);
+
+	char* temp_path = NULL;
+	arr_reserve_a(&temp_path, &allocator, path->path.length + view.length + 1);
+
+	arr_append_many_n(&temp_path, path->path.data, path->path.length);
+	arr_append_many_n(&temp_path, view.data, view.length);
+	arr_append(&temp_path, (char){ '\0' });
+
+	if (mkdir(temp_path, 0755) == -1) {
+		error_printf_fl(file, line, "%s\n", strerror(errno));
+		return false;
+	}
+	info_printf_fl(file, line, "mkdir %s\n", temp_path);
+
+	arena_clear(&_vocar_temp_arena);
+	return true;
+}
+bool _path_mkdir_p(const char* file, int line, Path* path, const char* dir_name) {
+	SView view = {
+		.data = (void*)dir_name,
+		.length = strlen(dir_name),
+	};
+	for (int i = 0; i < view.length; ++i) {
+		if (view.data[i] == '/') { return false; }
+	}
+
+	IAllocator allocator = arena_allocator(&_vocar_temp_arena);
+
+	char* temp_path = NULL;
+	arr_reserve_a(&temp_path, &allocator, path->path.length + view.length + 1);
+
+	arr_append_many_n(&temp_path, path->path.data, path->path.length);
+	arr_append_many_n(&temp_path, view.data, view.length);
+	arr_append(&temp_path, (char){ '\0' });
+
+	if (mkdir(temp_path, 0755) == -1 && errno != EEXIST) {
+		error_printf_fl(file, line, "%s\n", strerror(errno));
+		return false;
+	}
+	info_printf_fl(file, line, "mkdir -p %s\n", temp_path);
+
+	arena_clear(&_vocar_temp_arena);
+	return true;
 }
 void path_deinit(Path* path) {
 	str_deinit(&path->path);
@@ -326,19 +409,16 @@ void path_debug(Path* path) {
 	}
 }
 
-CMD _cmd_from(IAllocator* allocator, ...) {
-	va_list va;
-	va_start(va, allocator);
-
-	char* cstr = va_arg(va, char*);
-	assert(cstr != NULL);
+CMD _cmd_from(IAllocator* allocator, const char* command, ...) {
+	assert(command != NULL);
 	Path path;
-	int len = strlen(cstr);
+	int len = strlen(command);
 	assert(len > 0);
-	if ((cstr[0] == '.' || cstr[0] == '/')) {
-		path = path_from_n(allocator, cstr, len);
+
+	if ((command[0] == '.' || command[0] == '/')) {
+		path = path_from_n(allocator, command, len);
 	} else {
-		path = env_path_from_n(allocator, cstr, len);
+		path = env_path_from_n(allocator, command, len);
 	}
 
 	CMD cmd = {
@@ -350,10 +430,13 @@ CMD _cmd_from(IAllocator* allocator, ...) {
 		return (CMD) { .valid = false, };
 	}
 
+	arr_set_allocator(&cmd.arguments, allocator);
+	arr_append(&cmd.arguments, (char*){ path.path.data });
+
+	va_list va;
+	va_start(va, command);
+
 	char* arg = va_arg(va, char*);
-	if (arg != NULL) {
-		arr_set_allocator(&cmd.arguments, allocator);
-	}
 	while (arg != NULL) {
 		arr_append(&cmd.arguments, arg);
 		arg = va_arg(va, char*);
@@ -364,10 +447,48 @@ CMD _cmd_from(IAllocator* allocator, ...) {
 	cmd.valid = true;
 	return cmd;
 }
-int cmd_execute(CMD* cmd) {
+CMD cmd_from_l(IAllocator* allocator, const char* command, const char* arguments[]) {
+	assert(command != NULL);
+	Path path;
+	int len = strlen(command);
+	assert(len > 0);
+	
+	if ((command[0] == '.' || command[0] == '/')) {
+		path = path_from_n(allocator, command, len);
+	} else {
+		path = env_path_from_n(allocator, command, len);
+	}
+
+	CMD cmd = {
+		.command = path,
+		.arguments = NULL,
+	};
+
+	if (!cmd.command.exists) {
+		return (CMD) { .valid = false, };
+	}
+
+	arr_set_allocator(&cmd.arguments, allocator);
+	arr_append(&cmd.arguments, (char*){ path.path.data });
+
+	for (int i = 0; arguments[i]; ++i) {
+		arr_append(&cmd.arguments, arguments[i]);
+	}
+
+	cmd.valid = true;
+	return cmd;
+}
+int _cmd_execute(CMD* cmd, const char* file, int line) {
+	info_printf_fl(file, line, "executing:");
+	for (int i = 0; i < arr_len(cmd->arguments); ++i) {
+		info_printf_fl(file, line, " %s", cmd->arguments[i]);
+	}
+	info_printf_fl(file, line, "\n");
+
 	pid_t pid = fork();
 	if (pid == 0) {
 		if (execv(cmd->command.path.data, cmd->arguments) == -1) {
+			error_printf_fl(file, line, "%s\n", strerror(errno));
 			abort();
 		}
 		exit(0);
@@ -378,6 +499,49 @@ int cmd_execute(CMD* cmd) {
 		return -1;
 	}
 	return WEXITSTATUS(stat);
+}
+void _cmd_rebuild_self(const char* file, int line, int argc, char** argv, const char* out_path, ...) {
+	struct stat st = { 0 };
+	if (stat(file, &st) != 0) {
+		error_printf_fl(file, line, "failed to read file: %s\n", strerror(errno));
+	}
+
+	long curr = st.st_atime;
+	if (stat(out_path, &st) != 0) {
+		error_printf_fl(file, line, "failed to read out_file: %s\n", strerror(errno));
+	}
+
+	if (curr <= st.st_atime) { return; }
+
+	IAllocator allocator = arena_allocator(&_vocar_temp_arena);
+
+	const char** args = NULL;
+	arr_set_allocator(&args, &allocator);
+	arr_append_many_n(&args, ((const char*[]){ file, "-o", out_path }), 3);
+
+	va_list va;
+	va_start(va, out_path);
+
+	const char* arg = va_arg(va, const char*);
+	while (arg) {
+		arr_append(&args, arg);
+		arg = va_arg(va, const char*);
+	}
+
+	va_end(va);
+
+	arr_append(&args, (char*){ NULL });
+	CMD cmd = cmd_from_l(&allocator, "gcc", args);
+	if (_cmd_execute(&cmd, file, line) != 0) {
+		error_printf_fl(file, line, "%s\n", strerror(errno));
+		return;
+	}
+
+	arr_clear(args);
+	arr_append_many_n(&args, (const char**)argv, argc);
+	arr_append(&args, (char*){ NULL });
+	execv(out_path, (char**)args);
+	exit(0);
 }
 void cmd_deinit(CMD* cmd) {
 	path_deinit(&cmd->command);

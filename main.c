@@ -1,18 +1,15 @@
-#define VOCAR_IMPLEMENTATION
-#define TRIBULIB_IMPLEMENTATION
-#define CYLIBX_IMPLEMENTATION
+#include <vexilla.h>
 #include <cylibx.h>
-#include <vocar.h>
 
+typedef struct _Flag {
+	SView value;	
+} Flag;
 
-int main(void) {
-	Path path = path_from(NULL, "./tests/");
-	path_append(&path, "001-null_allocator/");
-	path_debug(&path);
-	path_deinit(&path);
-
-	CMD cmd = cmd_from(NULL, "ls");
-	printf("%d\n", cmd_execute(&cmd));
-	cmd_deinit(&cmd);
+int main(int argc, char** argv) {
+	flag_set_usage("./build/main [options..]");
+	flag_add_str(Flag, value, "", "String value to pass to this");
+	Flag flag;
+	flag_parse(&flag, argc, argv);
+	
 	return 0;
 }

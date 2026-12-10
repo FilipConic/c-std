@@ -8,9 +8,15 @@
 #include <stdio.h>
 #include <unistd.h>
 
-#include "./tribulib.h"
-
 // #define CYLIBX_IMPLEMENTATION 
+
+#ifdef CYLIBX_IMPLEMENTATION
+#ifndef TRIBULIB_IMPLEMENTATION
+#define TRIBULIB_IMPLEMENTATION
+#endif // TRIBULIB_IMPLEMENTATION
+#endif // CYLIBX_IMPLEMENTATION
+
+#include "tribulib.h"
 
 /*
  * path
@@ -271,9 +277,9 @@ typedef struct _String {
 
 String sb_to_str(StrBuilder* sb, IAllocator* allocator);
 String sb_range(StrBuilder* sb, IAllocator* allocator, size_t start, size_t end);
-String str_from_n(IAllocator* allocator, char* cstr, size_t n);
+String str_from_n(IAllocator* allocator, const char* cstr, size_t n);
 #define str_from(alloc_ptr, cstr) str_from_n(alloc_ptr, cstr, strlen(cstr))
-#define str_copy(alloc_ptr, str) str_from_na(alloc_ptr, (str)->data, (str)->length)
+#define str_copy(alloc_ptr, str) str_from_n(alloc_ptr, (str)->data, (str)->length)
 void str_deinit(String* str);
 
 /*
@@ -288,12 +294,12 @@ typedef struct _StringView {
 	int length;
 } SView;
 
-SView sv_from_n(char* cstr, size_t n);
+SView sv_from_n(const char* cstr, size_t n);
 #define sv_from(cstr) sv_from_n(cstr, strlen(cstr))
 #define str_to_sv(str) sv_from_n((str)->data, (str)->length)
 IIter sv_iter_tor(SView* sv, char split_val);
-int64_t sv_to_ll(SView sv);
-double sv_to_lf(SView sv);
+int64_t sv_to_ll(SView sv, bool* success);
+double sv_to_lf(SView sv, bool* success);
 SView sv_empty(void);
 bool sv_is_empty(SView sv);
 SView sv_head(SView sv, int n);
@@ -431,12 +437,12 @@ void _hashset_deinit(void** hs_ptr, size_t size);
  */
 
 IAllocator* shm_get_allocator(void* shm);
-void _string_hashmap_init(void** hm_ptr, IAllocator* allocator, size_t size, size_t capacity);
-void _string_hashmap_put(void** hm_ptr, SView key, void* value, size_t size, size_t value_size, size_t offset);
-void* _string_hashmap_get_value(void* hm, SView key, size_t size, size_t offset);
-void _string_hashmap_remove(void* hm, SView key, size_t size);
-void* _string_hashmap_copy(void* hm, IAllocator* allocator, size_t size, size_t value_size, size_t offset);
-IIter _string_hashmap_iterator(void* hm, size_t size);
+void _string_hashmap_init(void** shm_ptr, IAllocator* allocator, size_t size, size_t capacity);
+void _string_hashmap_put(void** shm_ptr, SView key, void* value, size_t size, size_t value_size, size_t offset);
+void* _string_hashmap_get_value(void* shm, SView key, size_t size, size_t offset);
+void _string_hashmap_remove(void* shm, SView key, size_t size);
+void* _string_hashmap_copy(void* shm, IAllocator* allocator, size_t size, size_t value_size, size_t offset);
+IIter _string_hashmap_iterator(void* shm, size_t size);
 void _string_hashmap_deinit(void** hm_ptr, size_t size);
 
 #define shm_len(hm) _get_len(struct _HashmapHeader, hm)
@@ -683,7 +689,7 @@ String sb_to_str(StrBuilder* sb, IAllocator* allocator) {
 	return res;
 }
 String sb_range(StrBuilder* sb, IAllocator* allocator, size_t start, size_t end);
-String str_from_n(IAllocator* allocator, char* cstr, size_t n) {
+String str_from_n(IAllocator* allocator, const char* cstr, size_t n) {
 	FatPtr block = a_allocate(allocator, n + 1);
 	if (block_is_null(block)) { return (String){ 0 }; }
 
@@ -697,6 +703,7 @@ String str_from_n(IAllocator* allocator, char* cstr, size_t n) {
 	return str;
 }
 void str_deinit(String* str) {
+	if (!str->data) { return; }
 	FatPtr block = {
 		.ptr = str->data,
 		.size = str->length + 1,
@@ -706,9 +713,9 @@ void str_deinit(String* str) {
 	str->data = NULL;
 	str->allocator = NULL;
 }
-SView sv_from_n(char* cstr, size_t n) {
+SView sv_from_n(const char* cstr, size_t n) {
 	return (SView){
-		.data = cstr,
+		.data = (void*)cstr,
 		.length = n,
 	};
 }
@@ -741,18 +748,32 @@ IIter sv_iterator(SView* sv, char split_val) {
 		},
 	};
 }
-int64_t sv_to_ll(SView sv) {
+int64_t sv_to_ll(SView sv, bool* success) {
 	char* endptr = NULL;
 	int64_t ret = strtoll(sv.data, &endptr, 10);
-	assert((uintptr_t)sv.data + sv.length == (uintptr_t)endptr);
+	if ((uintptr_t)sv.data + sv.length != (uintptr_t)endptr) {
+		if (success) {
+			*success = false;
+		} else {
+			assert(0 && "can't convert a non intiger string to int");
+		}
+	}
+	if (success) { *success = true; }
 	return ret;
 }
-double sv_to_lf(SView sv) {
+double sv_to_lf(SView sv, bool* success) {
 	char* endptr = NULL;
 	char buf[512] = { 0 };
 	memcpy(buf, sv.data, sv.length);
 	double ret = strtold(buf, &endptr);
-	assert((uintptr_t)buf + sv.length == (uintptr_t)endptr);
+	if ((uintptr_t)sv.data + sv.length != (uintptr_t)endptr) {
+		if (success) {
+			*success = false;
+		} else {
+			assert(0 && "can't convert a non double string to double");
+		}
+	}
+	if (success) { *success = true; }
 	return ret;
 }
 SView sv_empty(void) {

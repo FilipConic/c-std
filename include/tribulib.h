@@ -5,7 +5,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 
-#define TRIBULIB_IMPLEMENTATION
+// #define TRIBULIB_IMPLEMENTATION
 // #define TRIBULIB_DEBUG
 
 #define TODO() do { \

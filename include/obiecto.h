@@ -2,6 +2,13 @@
 #define _OBIECTO_H_
 
 // #define OBIECTO_IMPLEMENTATION
+
+#ifdef OBIECTO_IMPLEMENTATION
+#ifndef CYLIBX_IMPLEMENTATION
+#define CYLIBX_IMPLEMENTATION
+#endif // CYLIBX_IMPLEMENTATION
+#endif // OBIECTO_IMPLEMENTATION
+
 #include "./cylibx.h"
 
 typedef enum _JSON_Type {
