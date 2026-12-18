@@ -145,7 +145,12 @@ JSON _json_try_parse_number(SView* view, struct _JSON_Context* ctx) {
 		ctx->failed = true;
 		return JSON_EMPTY;
 	}
-	double x = sv_to_lf(sv_head(*view, ret));
+	bool status = false;
+	double x = sv_to_lf(sv_head(*view, ret), &status);
+	if (!status) {
+		ctx->failed = true;
+		return JSON_EMPTY;
+	}
 	*view = sv_tail(*view, ret);
 	ctx->failed = false;
 	ctx->x += ret;

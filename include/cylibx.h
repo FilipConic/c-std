@@ -307,6 +307,8 @@ SView sv_tail(SView sv, int n);
 SView sv_trim_l(SView sv);
 SView sv_trim_r(SView sv);
 SView sv_trim(SView sv);
+int sv_count(SView sv, char c);
+bool sv_split_by(SView in, SView seq, SView* before, SView* after);
 bool sv_expect(SView sv, SView to_expect);
 bool sv_eq(SView sv1, SView sv2);
 bool sv_contains(SView sv, SView to_contain);
@@ -813,6 +815,29 @@ SView sv_trim_r(SView sv) {
 }
 SView sv_trim(SView sv) {
 	return sv_trim_r(sv_trim_l(sv));
+}
+int sv_count(SView sv, char c) {
+	int n = 0;
+	for (int i = 0; i < sv.length; ++i) {
+		if (sv.data[i] == c) { ++n; }
+	}
+	return n;
+}
+bool sv_split_by(SView in, SView seq, SView* before, SView* after) {
+	if (!before && !after) { return false; }
+	
+	if (before) { *before = in; }
+	memset(after, 0, sizeof(*after));
+	if (in.length < seq.length) { return false; }
+
+	int i;
+	for (i = 0; i < in.length - seq.length; ++i) {
+		if (sv_expect(sv_tail(in, i), seq)) { break; }
+	}
+
+	if (before) { *before = sv_head(in, i); }
+	if (after) { *after = sv_tail(in, i + seq.length); }
+	return true;
 }
 bool sv_expect(SView sv, SView to_expect) {
 	SView sv1 = {

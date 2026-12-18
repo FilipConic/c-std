@@ -1,7 +1,7 @@
 #ifndef _VOCAR_H_
 #define _VOCAR_H_
 
-// #define VOCAR_IMPLEMENTATION
+#define VOCAR_IMPLEMENTATION
 
 #ifdef VOCAR_IMPLEMENTATION
 #ifndef TRIBULIB_IMPLEMENTATION
@@ -44,6 +44,9 @@ bool _path_mkdir(const char* file, int line, Path* path, const char* dir_name);
 #define path_mkdir(path, dir_name) _path_mkdir(__FILE__, __LINE__, path, dir_name)
 bool _path_mkdir_p(const char* file, int line, Path* path, const char* dir_name);
 #define path_mkdir_p(path, dir_name) _path_mkdir_p(__FILE__, __LINE__, path, dir_name)
+bool _path_rm(const char* file, int line, Path* path, bool force);
+#define path_rm(path) _path_rm(__FILE__, __LINE__, path, false)
+#define path_rm_f(path) _path_rm(__FILE__, __LINE__, path, true)
 void path_deinit(Path* path);
 void path_debug(Path* path);
 
@@ -64,6 +67,7 @@ void _cmd_rebuild_self(const char* file, int line, int argc, char** argv, const 
 
 #ifdef VOCAR_IMPLEMENTATION
 
+#include <dirent.h>
 #include <errno.h>
 #include <stdarg.h>
 #include <sys/wait.h>
@@ -176,18 +180,34 @@ Path path_from_n(IAllocator* allocator, const char* cstr, int len) {
 			view.data += n;
 		} else {
 			// expect for file or ending directory
-			if (n == 1 && view.data[0] == '.') { break; }
+			if (n == 1 && view.data[0] == '.') {
+				if (arr_len(temp_path) == 0) {
+					arr_append(&temp_path, (char){ '.' });
+				}
+				break;
+			}
 			if (n == 2) {
 				SView temp2 = sv_head(view, 2);
 				if (sv_eq(sv_from("./"), temp2)) {
+					if (arr_len(temp_path) == 0) {
+						arr_append(&temp_path, (char){ '.' });
+					}
 					break;
 				} else if (sv_eq(sv_from(".."), temp2)) {
-					_path_move_back_temp(temp_path);
+					if (arr_len(temp_path) == 0) {
+						arr_append_many_n(&temp_path, (char[]){ ".." }, 2);
+					} else {
+						_path_move_back_temp(temp_path);
+					}
 					break;
 				}
 			}
 			if (n == 3 && sv_eq(sv_from("../"), sv_head(view, 3))) {
-				_path_move_back_temp(temp_path);
+				if (arr_len(temp_path) == 0) {
+					arr_append_many_n(&temp_path, (char[]){ ".." }, 2);
+				} else {
+					_path_move_back_temp(temp_path);
+				}
 				break;
 			}
 			arr_append_many_n(&temp_path, view.data, n);
@@ -388,6 +408,77 @@ bool _path_mkdir_p(const char* file, int line, Path* path, const char* dir_name)
 	info_printf_fl(file, line, "mkdir -p %s\n", temp_path);
 
 	arena_clear(&_vocar_temp_arena);
+	return true;
+}
+static bool _vocar_rm_rf(const char* file, int line, const char* path) {
+	if (unlink(path) == 0) { return true; }
+	if (errno != EISDIR && errno != EPERM) {
+		error_printf_fl(file, line, "can't unlink file \"%s\" because\n%s\n", path, strerror(errno));
+		return false;
+	}
+
+	DIR* dir = opendir(path);
+	if (!dir) {
+		error_printf_fl(file, line, "%s\n", strerror(errno));
+		return false;
+	}
+
+	bool rc = true;
+	struct dirent* e;
+	while ((e = readdir(dir)) != NULL) {
+		if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) { continue; }
+
+		char child[4096];
+		if (snprintf(child, sizeof(child), "%s/%s", path, e->d_name) >= (int)sizeof(child)) {
+			error_printf_fl(file, line, "\"%s/%s\": path too long\n", path, e->d_name);
+			rc = false;
+			break;
+		}
+
+		if (!_vocar_rm_rf(file, line, child)) {
+			rc = false;
+			break;
+		}
+	}
+	closedir(dir);
+
+	if (rc && rmdir(path) == -1) {
+		error_printf_fl(file, line, "%s\n", strerror(errno));	
+		rc = false;
+	}
+	return rc;
+}
+bool _path_rm(const char* file, int line, Path* path, bool force) {
+	if (!path->exists) { 
+		error_printf_fl(file, line, "provided path doesn't exist\n");
+		return false;
+	}
+
+	switch (path->type) {
+		case PATH_TO_FILE:
+			if (unlink(path->path.data) == -1) {
+				error_printf_fl(file, line, "%s\n", strerror(errno));
+				return false;
+			}
+			break;
+		case PATH_TO_DIR:
+			if (rmdir(path->path.data) == -1) {
+				if (errno == ENOTEMPTY) {
+					if (force) {
+						return _vocar_rm_rf(file, line, path->path.data);
+					} else {
+						error_printf_fl(file, line, "directory not empty\n");
+						return false;
+					}
+				}
+				error_printf_fl(file, line, "%s\n", strerror(errno));
+				return false;
+			}
+			break;
+		default: assert(0 && "symlinks and similar unsupported");
+	}
+	
+	path->exists = false;
 	return true;
 }
 void path_deinit(Path* path) {

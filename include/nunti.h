@@ -3,7 +3,7 @@
 
 #include <stdarg.h>
 
-#define NUNTI_IMPLEMENTATION
+// #define NUNTI_IMPLEMENTATION
 
 typedef struct _Logger {
 	int (*info)(const char*, int, const char*, va_list);
@@ -12,11 +12,11 @@ typedef struct _Logger {
 } Logger;
 
 int info_printf_fl(const char* file, int line, const char* fmt, ...);
-#define info_printf(...) info_printf_fl(__FILE__, __LINE__, __VA_ARGS__); 
+#define info_printf(...) info_printf_fl(__FILE__, __LINE__, __VA_ARGS__)
 int warn_printf_fl(const char* file, int line, const char* fmt, ...);
-#define warn_printf(...) warn_printf_fl(__FILE__, __LINE__, __VA_ARGS__); 
+#define warn_printf(...) warn_printf_fl(__FILE__, __LINE__, __VA_ARGS__)
 int error_printf_fl(const char* file, int line, const char* fmt, ...);
-#define error_printf(...) error_printf_fl(__FILE__, __LINE__, __VA_ARGS__); 
+#define error_printf(...) error_printf_fl(__FILE__, __LINE__, __VA_ARGS__)
 
 void set_logger(Logger logger);
 
