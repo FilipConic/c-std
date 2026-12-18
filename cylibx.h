@@ -19,10 +19,6 @@
 #include "tribulib.h"
 
 /*
- * path
- */
-
-/*
  * generic iterator interface
  */
 

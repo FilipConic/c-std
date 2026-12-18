@@ -1,2 +1,0 @@
-arena: [ capacity = 8192, offset = 16 ]
-arena: [ capacity = 8192, offset = 48 ]
